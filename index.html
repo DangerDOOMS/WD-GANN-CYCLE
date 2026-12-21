@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>W.D. GANN CYCLE — F&O 100</title>
+  <style>
+    :root {
+      --bg: #070b14; --panel: #0f172a; --card: #131c31; --border: #24324d;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+      --green: #22c55e; --red: #ef4444; --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo { background: var(--amber); color: #070b14; font-weight: 800; padding: 6px 10px; border-radius: 8px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    input, select, button {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 11px; font-size: 0.85rem;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.active { background: var(--accent); color: #070b14; border-color: var(--accent); }
+    .tabs {
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px;
+      background: #0b1220; border-bottom: 1px solid var(--border);
+    }
+    .wrap { padding: 14px 16px; }
+    .section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; overflow: hidden; }
+    .sec-head { padding: 10px 14px; font-weight: 700; font-size: 0.92rem; background: #162038; border-bottom: 1px solid var(--border); }
+    .tbl-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: #0c1424; color: var(--accent); white-space: nowrap; }
+    tr:hover { background: rgba(56, 189, 248, 0.06); cursor: pointer; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 0.72rem; font-weight: 700; }
+    .bull { background: rgba(34,197,94,0.16); color: var(--green); border: 1px solid var(--green); }
+    .bear { background: rgba(239,68,68,0.16); color: var(--red); border: 1px solid var(--red); }
+    .stars { color: var(--amber); font-weight: 700; }
+    .muted { color: var(--muted); font-size: 0.75rem; }
+    .modal-bg {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+      align-items: center; justify-content: center; z-index: 50; padding: 16px;
+    }
+    .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; max-width: 720px; width: 100%; padding: 16px; }
+    canvas { width: 100%; height: 240px; background: var(--bg); border-radius: 8px; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">G9</div>
+      <div>
+        <div style="font-weight:800;">W.D. GANN CYCLE</div>
+        <div class="muted" id="meta">Loading gann_data.json...</div>
+      </div>
+    </div>
+    <div class="controls">
+      <input id="search" placeholder="Search symbol/sector..." />
+      <select id="sortBy">
+        <option value="stars">Sort: 5-Star (High → Low)</option>
+        <option value="rvol">Sort: RVOL (High → Low)</option>
+        <option value="diff">Sort: Nearest Cycle</option>
+      </select>
+      <button id="btnCustom">+ Custom Stock</button>
+      <button id="btnReset">Reset Edits</button>
+    </div>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <button class="active" data-tab="priority">PRIORITY DASHBOARD</button>
+    <button data-tab="dwm">D+W+M COMMON</button>
+    <button data-tab="squared">PRICE-TIME SQUARED</button>
+    <button data-tab="flip">POST-CYCLE FLIP</button>
+    <button data-tab="daily">MASTER: DAILY</button>
+    <button data-tab="weekly">MASTER: WEEKLY</button>
+    <button data-tab="monthly">MASTER: MONTHLY</button>
+  </div>
+
+  <div class="wrap">
+    <div class="section">
+      <div class="sec-head">PART 1: POST-CYCLE TREND FLIP (T+0 TO T+2)</div>
+      <div class="tbl-wrap"><table id="tblFlip"></table></div>
+    </div>
+    <div class="section">
+      <div class="sec-head" id="bullHead">PART 2: CALL SIDE / BULLISH OPPORTUNITIES</div>
+      <div class="tbl-wrap"><table id="tblBull"></table></div>
+    </div>
+    <div class="section">
+      <div class="sec-head" id="bearHead">PART 3: PUT SIDE / BEARISH OPPORTUNITIES</div>
+      <div class="tbl-wrap"><table id="tblBear"></table></div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="modalBg">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong id="modalTitle">Chart</strong>
+        <button id="closeModal">✕</button>
+      </div>
+      <canvas id="chartCanvas" width="680" height="240"></canvas>
+      <div class="muted" id="modalInfo" style="margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <script>
+    let DATA = null, TAB = "priority", customStocks = [];
+    const HEADERS = `<thead><tr>
+      <th>SYMBOL</th><th>LTP</th><th>BASE DATE / PRICE</th><th>NEXT CYCLE & DATE</th>
+      <th>BIAS / STARS</th><th>D+W+M</th><th>RVOL / RSI / ATR</th><th>SQUARE OF 9 (45°–360°)</th>
+    </tr></thead>`;
+
+    function rowHtml(s, tf = "daily") {
+      const blk = (s[tf] && s[tf].low) || {};
+      const sq = blk.sq9 || {};
+      const upStr = Object.entries(sq.upside || {}).map(([k,v]) => `${k}:${v}`).join(" ");
+      const dnStr = Object.entries(sq.downside || {}).map(([k,v]) => `${k}:${v}`).join(" ");
+      const cls = s.primary_bias === "BULLISH" ? "bull" : "bear";
+      const chgCls = s.chg_pct >= 0 ? "bull" : "bear";
+      return `<tr data-sym="${s.symbol}">
+        <td><strong>${s.symbol}</strong><br/><span class="muted">${s.sector}</span></td>
+        <td>₹${s.ltp}<br/><span class="badge ${chgCls}">${s.chg_pct}%</span></td>
+        <td>${blk.base_date || "-"}<br/><span class="muted">₹${blk.base_price || "-"}</span></td>
+        <td>${blk.next_cycle || "-"}<br/><span class="muted">${blk.next_date || "-"} (${blk.next_diff ?? "-"}d)</span></td>
+        <td><span class="badge ${cls}">${s.primary_bias}</span><br/><span class="stars">${"★".repeat(s.stars || 1)}</span></td>
+        <td><strong>${s.confluence || "NONE"}</strong></td>
+        <td>RVOL: ${s.rvol}x<br/>RSI: ${s.rsi}<br/>ATR: ₹${s.atr}</td>
+        <td><span class="muted">Buy&gt;${sq.buy_above} | Sell&lt;${sq.sell_below}</span><br/><span class="muted">+${upStr}</span><br/><span class="muted">-${dnStr}</span></td>
+      </tr>`;
+    }
+
+    function render() {
+      if (!DATA) return;
+      const q = document.getElementById("search").value.trim().toUpperCase();
+      const sortBy = document.getElementById("sortBy").value;
+      let list = [...(DATA.stocks || []), ...customStocks].filter(s =>
+        !q || s.symbol.toUpperCase().includes(q) || (s.sector || "").toUpperCase().includes(q)
+      );
+      if (sortBy === "stars") list.sort((a,b) => (b.stars||0) - (a.stars||0));
+      if (sortBy === "rvol") list.sort((a,b) => (b.rvol||0) - (a.rvol||0));
+      if (sortBy === "diff") list.sort((a,b) => ((a.daily?.low?.next_diff)??999) - ((b.daily?.low?.next_diff)??999));
+
+      const tf = (TAB === "weekly" || TAB === "monthly") ? TAB : "daily";
+      const flips = list.filter(s => s.daily?.low?.trend_flip || s.daily?.high?.trend_flip);
+      let pool = list;
+      if (TAB === "dwm") pool = list.filter(s => (s.confluence_count || 0) >= 2);
+      if (TAB === "squared") pool = list.filter(s => s.daily?.low?.is_squared || s.daily?.high?.is_squared);
+      if (TAB === "flip") pool = flips;
+
+      const bulls = pool.filter(s => s.primary_bias === "BULLISH");
+      const bears = pool.filter(s => s.primary_bias !== "BULLISH");
+
+      document.getElementById("tblFlip").innerHTML = HEADERS + "<tbody>" + (flips.map(s => rowHtml(s, tf)).join("") || "<tr><td colspan=8 class=muted>No matching stocks</td></tr>") + "</tbody>";
+      document.getElementById("bullHead").textContent = `PART 2: CALL SIDE / BULLISH OPPORTUNITIES — ${bulls.length}`;
+      document.getElementById("bearHead").textContent = `PART 3: PUT SIDE / BEARISH OPPORTUNITIES — ${bears.length}`;
+      document.getElementById("tblBull").innerHTML = HEADERS + "<tbody>" + bulls.map(s => rowHtml(s, tf)).join("") + "</tbody>";
+      document.getElementById("tblBear").innerHTML = HEADERS + "<tbody>" + bears.map(s => rowHtml(s, tf)).join("") + "</tbody>";
+
+      document.querySelectorAll("tbody tr[data-sym]").forEach(tr => {
+        tr.onclick = () => openChart(tr.dataset.sym);
+      });
+    }
+
+    function openChart(sym) {
+      const s = [...(DATA.stocks || []), ...customStocks].find(x => x.symbol === sym);
+      if (!s || !s.candles || !s.candles.length) return;
+      document.getElementById("modalTitle").textContent = `${s.symbol} — Last 60 Daily Closes (₹${s.ltp})`;
+      document.getElementById("modalInfo").textContent = `Sector: ${s.sector} | Confluence: ${s.confluence} | RSI: ${s.rsi} | RVOL: ${s.rvol}x`;
+      const canvas = document.getElementById("chartCanvas");
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const closes = s.candles.map(c => c.c);
+      const min = Math.min(...closes), max = Math.max(...closes), span = (max - min) || 1;
+      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.beginPath();
+      closes.forEach((v, i) => {
+        const x = 20 + (i / (closes.length - 1)) * (canvas.width - 40);
+        const y = canvas.height - 20 - ((v - min) / span) * (canvas.height - 40);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      document.getElementById("modalBg").style.display = "flex";
+    }
+
+    document.getElementById("tabs").addEventListener("click", e => {
+      if (e.target.tagName !== "BUTTON") return;
+      document.querySelectorAll("#tabs button").forEach(b => b.classList.remove("active"));
+      e.target.classList.add("active");
+      TAB = e.target.dataset.tab;
+      render();
+    });
+    document.getElementById("search").addEventListener("input", render);
+    document.getElementById("sortBy").addEventListener("change", render);
+    document.getElementById("closeModal").onclick = () => document.getElementById("modalBg").style.display = "none";
+    document.getElementById("btnReset").onclick = () => { customStocks = []; document.getElementById("search").value = ""; render(); };
+    document.getElementById("btnCustom").onclick = () => {
+      const sym = prompt("Custom Symbol (e.g. TESTSTOCK):");
+      const ltp = parseFloat(prompt("LTP:") || "0");
+      if (!sym || !ltp) return;
+      customStocks.push({
+        symbol: sym.toUpperCase(), sector: "Custom", ltp, chg_pct: 0, rsi: 50, atr: 0, rvol: 1,
+        stars: 3, confluence: "D", confluence_count: 1, primary_bias: "BULLISH",
+        daily: { low: { base_date: "-", base_price: ltp, next_cycle: "-", next_date: "-", next_diff: 0, sq9: { buy_above: ltp, sell_below: ltp, upside: {}, downside: {} } } },
+        candles: []
+      });
+      render();
+    };
+
+    fetch("gann_data.json?t=" + Date.now()).then(r => r.json()).then(d => {
+      DATA = d;
+      document.getElementById("meta").textContent = `Updated ${d.updated_at} IST • ${d.loaded_count}/${d.expected_count} Stocks Loaded`;
+      render();
+    }).catch(e => {
+      document.getElementById("meta").textContent = "Failed loading gann_data.json: " + e.message;
+    });
+  </script>
+</body>
+</html>
