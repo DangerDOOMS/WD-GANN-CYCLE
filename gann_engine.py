@@ -1,180 +1,642 @@
+#!/usr/bin/env python3
+"""
+W.D. GANN CYCLE ENGINE (Updated 100 NSE F&O Elite Stocks, 8 Sectors)
+Automated backend for tracking 100 NSE F&O stocks across 8 sectors.
+Generates gann_data.json for GitHub Pages and sends optional Telegram HTML alerts.
+"""
+
 import os
+import sys
 import json
 import math
-import datetime as dt
-import requests
-import pandas as pd
+import time
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Any, Optional, Tuple
+
 import numpy as np
+import pandas as pd
 import yfinance as yf
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+import requests
 
-TG_TOKEN = os.environ.get("TG_TOKEN", "").strip()
-TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
+logger = logging.getLogger("GANN_ENGINE")
 
-STOCKS_UNIVERSE = [
-    ("HDFCBANK", "Banking & Finance"), ("ICICIBANK", "Banking & Finance"), ("SBIN", "Banking & Finance"),
-    ("AXISBANK", "Banking & Finance"), ("KOTAKBANK", "Banking & Finance"), ("INDUSINDBK", "Banking & Finance"),
-    ("BANKBARODA", "Banking & Finance"), ("PNB", "Banking & Finance"), ("CANBK", "Banking & Finance"),
-    ("IDFCFIRSTB", "Banking & Finance"), ("FEDERALBNK", "Banking & Finance"), ("AUBANK", "Banking & Finance"),
-    ("BANDHANBNK", "Banking & Finance"), ("RBLBANK", "Banking & Finance"), ("BAJFINANCE", "Banking & Finance"),
-    ("BAJAJFINSV", "Banking & Finance"), ("CHOLAFIN", "Banking & Finance"), ("SHRIRAMFIN", "Banking & Finance"),
-    ("SBILIFE", "Banking & Finance"), ("HDFCLIFE", "Banking & Finance"),
-    ("TCS", "IT & Tech"), ("INFY", "IT & Tech"), ("WIPRO", "IT & Tech"), ("HCLTECH", "IT & Tech"),
-    ("TECHM", "IT & Tech"), ("LTIM", "IT & Tech"), ("PERSISTENT", "IT & Tech"), ("COFORGE", "IT & Tech"),
-    ("MPHASIS", "IT & Tech"), ("OFSS", "IT & Tech"), ("TATAELXSI", "IT & Tech"), ("KPITTECH", "IT & Tech"),
-    ("RELIANCE", "Energy & Power"), ("ONGC", "Energy & Power"), ("BPCL", "Energy & Power"), ("IOC", "Energy & Power"),
-    ("GAIL", "Energy & Power"), ("NTPC", "Energy & Power"), ("POWERGRID", "Energy & Power"), ("COALINDIA", "Energy & Power"),
-    ("TATAPOWER", "Energy & Power"), ("ADANIGREEN", "Energy & Power"), ("ADANIPORTS", "Energy & Power"), ("PETRONET", "Energy & Power"),
-    ("TMPV", "Auto & Mobility"), ("M&M", "Auto & Mobility"), ("MARUTI", "Auto & Mobility"), ("BAJAJ-AUTO", "Auto & Mobility"),
-    ("EICHERMOT", "Auto & Mobility"), ("HEROMOTOCO", "Auto & Mobility"), ("TVSMOTOR", "Auto & Mobility"), ("ASHOKLEY", "Auto & Mobility"),
-    ("MOTHERSON", "Auto & Mobility"), ("BALKRISIND", "Auto & Mobility"), ("BHARATFORG", "Auto & Mobility"), ("EXIDEIND", "Auto & Mobility"),
-    ("SUNPHARMA", "Pharma & Healthcare"), ("CIPLA", "Pharma & Healthcare"), ("DRREDDY", "Pharma & Healthcare"), ("DIVISLAB", "Pharma & Healthcare"),
-    ("LUPIN", "Pharma & Healthcare"), ("AUROPHARMA", "Pharma & Healthcare"), ("TORNTPHARM", "Pharma & Healthcare"), ("ALKEM", "Pharma & Healthcare"),
-    ("BIOCON", "Pharma & Healthcare"), ("LAURUSLABS", "Pharma & Healthcare"), ("APOLLOHOSP", "Pharma & Healthcare"), ("MAXHEALTH", "Pharma & Healthcare"),
-    ("TATASTEEL", "Metals & Mining"), ("HINDALCO", "Metals & Mining"), ("JSWSTEEL", "Metals & Mining"), ("VEDL", "Metals & Mining"),
-    ("JINDALSTEL", "Metals & Mining"), ("NMDC", "Metals & Mining"), ("SAIL", "Metals & Mining"), ("NATIONALUM", "Metals & Mining"),
-    ("HINDCOPPER", "Metals & Mining"), ("APLAPOLLO", "Metals & Mining"),
-    ("ITC", "FMCG & Consumer"), ("HINDUNILVR", "FMCG & Consumer"), ("NESTLEIND", "FMCG & Consumer"), ("BRITANNIA", "FMCG & Consumer"),
-    ("DABUR", "FMCG & Consumer"), ("MARICO", "FMCG & Consumer"), ("GODREJCP", "FMCG & Consumer"), ("COLPAL", "FMCG & Consumer"),
-    ("TATACONSUM", "FMCG & Consumer"), ("ETERNAL", "FMCG & Consumer"), ("TITAN", "FMCG & Consumer"), ("TRENT", "FMCG & Consumer"),
-    ("BHARTIARTL", "Telecom & Infra"), ("LT", "Telecom & Infra"), ("ULTRACEMCO", "Telecom & Infra"), ("GRASIM", "Telecom & Infra"),
-    ("AMBUJACEM", "Telecom & Infra"), ("ACC", "Telecom & Infra"), ("SIEMENS", "Telecom & Infra"), ("ABB", "Telecom & Infra"),
-    ("HAVELLS", "Telecom & Infra"), ("INDUSTOWER", "Telecom & Infra")
+IST = timezone(timedelta(hours=5, minutes=30))
+
+# ==============================================================================
+# 1. UPDATED 100 NSE F&O ELITE STOCKS & 8 SECTORS
+# ==============================================================================
+SECTORS: Dict[str, Dict[str, Any]] = {
+    "Banking & Financials": {
+        "index": "^NSEBANK",
+        "stocks": [
+            "HDFCBANK", "SBIN", "ICICIBANK", "AXISBANK", "KOTAKBANK",
+            "INDUSINDBK", "PNB", "BANKBARODA", "CANBK", "IDFCFIRSTB",
+            "FEDERALBNK", "AUBANK", "BAJFINANCE", "BAJAJFINSV", "JIOFIN",
+            "SHRIRAMFIN", "CHOLAFIN", "MUTHOOTFIN", "MANAPPURAM", "ABCAPITAL",
+            "LTF",
+        ],
+    },
+    "Capital Markets & Broking": {
+        "index": "^CNXFIN",
+        "stocks": [
+            "BSE", "CDSL", "MCX", "ANGELONE", "360ONE",
+            "MOTILALOFS", "HDFCAMC", "KFINTECH", "POLICYBZR",
+        ],
+    },
+    "IT, Tech & Digital": {
+        "index": "^CNXIT",
+        "stocks": [
+            "INFY", "TCS", "HCLTECH", "WIPRO", "TECHM",
+            "LTM", "PERSISTENT", "COFORGE", "TATAELXSI", "KPITTECH",
+            "ETERNAL", "SWIGGY", "NYKAA", "NAUKRI", "PAYTM",
+        ],
+    },
+    "Auto & Ancillaries": {
+        "index": "^CNXAUTO",
+        "stocks": [
+            "TMPV", "M&M", "MARUTI", "BAJAJ-AUTO", "HEROMOTOCO",
+            "EICHERMOT", "TVSMOTOR", "MOTHERSON",
+        ],
+    },
+    "Pharma & Healthcare": {
+        "index": "^CNXPHARMA",
+        "stocks": [
+            "SUNPHARMA", "CIPLA", "DRREDDY", "LUPIN", "LAURUSLABS",
+            "GLENMARK", "AUROPHARMA", "DIVISLAB",
+        ],
+    },
+    "Defence, Railways & Power": {
+        "index": "^CNXENERGY",
+        "stocks": [
+            "HAL", "BEL", "BDL", "COCHINSHIP", "MAZDOCK",
+            "RVNL", "BHEL", "PFC", "RECLTD", "TATAPOWER",
+            "ADANIPOWER", "JSWENERGY", "SUZLON", "CGPOWER", "LT",
+        ],
+    },
+    "Metals, Adani & Energy": {
+        "index": "^CNXMETAL",
+        "stocks": [
+            "RELIANCE", "ADANIENT", "ADANIPORTS", "VEDL",
+            "HINDALCO", "JSWSTEEL", "JINDALSTEL",
+        ],
+    },
+    "Consumer, Retail & Realty": {
+        "index": "^CNXFMCG",
+        "stocks": [
+            "ASIANPAINT", "ULTRACEMCO", "TITAN", "KALYANKJIL", "TRENT",
+            "DMART", "VBL", "VOLTAS", "DIXON", "POLYCAB",
+            "DLF", "GODREJPROP", "OBEROIRLTY", "LODHA", "BHARTIARTL",
+            "INDIGO", "INDHOTEL",
+        ],
+    },
+}
+
+TICKER_FALLBACKS: Dict[str, List[str]] = {
+    "LTM": ["LTM.NS", "LTIM.NS"],
+    "TMPV": ["TMPV.NS", "TATAMOTORS.NS"],
+    "ETERNAL": ["ETERNAL.NS", "ZOMATO.NS"],
+    "360ONE": ["360ONE.NS"],
+    "ADANIPOWER": ["ADANIPOWER.NS"],
+}
+
+CYCLE_DAYS = [
+    (45, "45d"),
+    (60, "60d"),
+    (89, "89d Fibo"),
+    (90, "90d"),
+    (120, "120d"),
+    (144, "144d MASTER"),
+    (180, "180d"),
+    (270, "270d"),
+    (360, "360d"),
 ]
 
-SECTOR_INDICES = {
-    "Banking & Finance": "^NSEBANK", "IT & Tech": "^CNXIT", "Energy & Power": "^CNXENERGY",
-    "Auto & Mobility": "^CNXAUTO", "Pharma & Healthcare": "^CNXPHARMA", "Metals & Mining": "^CNXMETAL",
-    "FMCG & Consumer": "^CNXFMCG", "Telecom & Infra": "^CNXINFRA"
-}
-TICKER_ALIAS = {"TMPV": "TATAMOTORS.NS", "ETERNAL": "ZOMATO.NS"}
-FALLBACK_ALIAS = {"TATAMOTORS.NS": "TMPV.NS", "ZOMATO.NS": "ETERNAL.NS"}
-ALL_CYCLES = [30, 45, 60, 89, 90, 120, 144, 180, 270, 360]
+# Only 4 major Equinox/Solstice seasonal dates (arbitrary monthly 5-7 & 20-23 removed)
+SEASONAL_DATES = {(3, 21), (6, 21), (9, 23), (12, 22)}
 
-def next_trading_day(d):
-    while d.weekday() >= 5:
-        d += dt.timedelta(days=1)
-    return d
 
-def check_solstice(d):
-    if (d.month == 3 and abs(d.day - 21) <= 2) or (d.month == 6 and abs(d.day - 21) <= 2) or \
-       (d.month == 9 and abs(d.day - 23) <= 2) or (d.month == 12 and abs(d.day - 22) <= 2):
-        return True
+# ==============================================================================
+# 2. HELPER FUNCTIONS
+# ==============================================================================
+def clean_float(val: Any, decimals: int = 2) -> float:
+    try:
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
+            return 0.0
+        return round(f, decimals)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def shift_to_weekday(dt: datetime) -> datetime:
+    if dt.weekday() == 5:
+        return dt + timedelta(days=2)
+    if dt.weekday() == 6:
+        return dt + timedelta(days=1)
+    return dt
+
+
+def is_seasonal_date(dt: datetime, window_days: int = 1) -> bool:
+    for m, d in SEASONAL_DATES:
+        try:
+            ref = datetime(dt.year, m, d)
+            if abs((dt.date() - ref.date()).days) <= window_days:
+                return True
+        except ValueError:
+            continue
     return False
 
-def calc_sq9(p):
-    r = math.sqrt(p)
+
+def calc_gann_sq9(base_price: float) -> Dict[str, Any]:
+    base = max(clean_float(base_price, 4), 0.01)
+    sqrt_base = math.sqrt(base)
+    angles = [45, 90, 135, 180, 225, 270, 360]
+
+    upside = {}
+    downside = {}
+    for deg in angles:
+        step = deg / 180.0
+        upside[str(deg)] = clean_float((sqrt_base + step) ** 2, 2)
+        d_root = sqrt_base - step
+        downside[str(deg)] = clean_float((d_root ** 2) if d_root > 0 else 0.0, 2)
+
     return {
-        "res_45": round((r + 0.25) ** 2, 2), "res_90": round((r + 0.50) ** 2, 2),
-        "res_135": round((r + 0.75) ** 2, 2), "res_180": round((r + 1.00) ** 2, 2),
-        "res_270": round((r + 1.50) ** 2, 2), "res_360": round((r + 2.00) ** 2, 2),
-        "sup_45": round((max(0.1, r - 0.25)) ** 2, 2), "sup_90": round((max(0.1, r - 0.50)) ** 2, 2),
-        "sup_135": round((max(0.1, r - 0.75)) ** 2, 2), "sup_180": round((max(0.1, r - 1.00)) ** 2, 2),
-        "sup_270": round((max(0.1, r - 1.50)) ** 2, 2), "sup_360": round((max(0.1, r - 2.00)) ** 2, 2)
+        "buy_above": upside["45"],
+        "sell_below": downside["45"],
+        "upside": upside,
+        "downside": downside,
     }
 
-def analyze_df(name, sector, df, lookback, tf, sec_bias):
-    df = df.dropna(subset=["Close", "High", "Low"]).copy()
-    if len(df) < 12:
+
+def compute_technicals(df: pd.DataFrame) -> Dict[str, float]:
+    if df is None or len(df) < 15:
+        return {"rsi": 50.0, "atr": 0.0, "rvol": 1.0}
+
+    close = df["Close"].astype(float)
+    high = df["High"].astype(float)
+    low = df["Low"].astype(float)
+    vol = df["Volume"].astype(float) if "Volume" in df.columns else pd.Series(1.0, index=df.index)
+
+    delta = close.diff()
+    gain = delta.clip(lower=0.0)
+    loss = -delta.clip(upper=0.0)
+    avg_gain = gain.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi_series = 100 - (100 / (1 + rs))
+    rsi = clean_float(rsi_series.iloc[-1], 2)
+    if rsi == 0.0 and avg_loss.iloc[-1] == 0 and avg_gain.iloc[-1] > 0:
+        rsi = 100.0
+
+    prev_close = close.shift(1)
+    tr = pd.concat(
+        [high - low, (high - prev_close).abs(), (low - prev_close).abs()],
+        axis=1,
+    ).max(axis=1)
+    atr_series = tr.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
+    atr = clean_float(atr_series.iloc[-1], 2)
+
+    if len(vol) >= 11:
+        avg_vol_10 = vol.iloc[-11:-1].mean()
+        cur_vol = vol.iloc[-1]
+        rvol = clean_float(cur_vol / avg_vol_10, 2) if avg_vol_10 > 0 else 1.0
+    else:
+        rvol = 1.0
+
+    return {"rsi": rsi, "atr": atr, "rvol": rvol}
+
+
+def find_major_swings(df: pd.DataFrame, lookback_bars: int = 120) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    if df is None or len(df) < 10:
+        last_dt = datetime.now(IST).strftime("%Y-%m-%d")
+        return (
+            {"date": last_dt, "price": 0.0, "idx": 0},
+            {"date": last_dt, "price": 0.0, "idx": 0},
+        )
+
+    sub = df.iloc[-lookback_bars:] if len(df) > lookback_bars else df
+    search_sub = sub.iloc[:-5] if len(sub) > 15 else sub
+
+    low_idx_label = search_sub["Low"].idxmin()
+    high_idx_label = search_sub["High"].idxmax()
+
+    low_pos = df.index.get_loc(low_idx_label)
+    high_pos = df.index.get_loc(high_idx_label)
+    if isinstance(low_pos, slice):
+        low_pos = low_pos.start
+    if isinstance(high_pos, slice):
+        high_pos = high_pos.start
+
+    swing_low = {
+        "date": pd.Timestamp(low_idx_label).strftime("%Y-%m-%d"),
+        "price": clean_float(df.loc[low_idx_label, "Low"], 2),
+        "idx": int(low_pos),
+    }
+    swing_high = {
+        "date": pd.Timestamp(high_idx_label).strftime("%Y-%m-%d"),
+        "price": clean_float(df.loc[high_idx_label, "High"], 2),
+        "idx": int(high_pos),
+    }
+    return swing_low, swing_high
+
+
+def get_historical_close_on_or_after(df: pd.DataFrame, target_dt: datetime) -> Optional[Dict[str, Any]]:
+    target_date_str = target_dt.strftime("%Y-%m-%d")
+    idx_dates = pd.to_datetime(df.index).tz_localize(None).strftime("%Y-%m-%d")
+    matches = np.where(idx_dates >= target_date_str)[0]
+    if len(matches) == 0:
         return None
-    last_dt = df.index[-1].date()
-    prev_c = float(df["Close"].iloc[-2])
-    cmp = round(float(df["Close"].iloc[-1]), 2)
-
-    delta = df["Close"].diff()
-    gain = delta.where(delta > 0, 0).rolling(14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-    rs = gain / loss.replace(0, np.nan)
-    rsi = round(float(100 - (100 / (1 + rs.iloc[-1]))), 1) if not np.isnan(rs.iloc[-1]) else 50.0
-    tr = pd.concat([
-        df["High"] - df["Low"],
-        (df["High"] - df["Close"].shift()).abs(),
-        (df["Low"] - df["Close"].shift()).abs()
-    ], axis=1).max(axis=1)
-    atr = round(float(tr.rolling(14).mean().iloc[-1]), 2) if len(df) >= 14 else round(float(tr.mean()), 2)
-    avg_v = df["Volume"].iloc[-11:-1].mean()
-    rvol = round(float(df["Volume"].iloc[-1] / avg_v), 2) if avg_v and avg_v > 0 else 1.0
-
-    sub = df.iloc[-lookback:]
-    max_i, min_i = sub["High"].idxmax(), sub["Low"].idxmin()
-    is_low = min_i >= max_i
-    base_idx = min_i if is_low else max_i
-    base_dt = base_idx.date()
-    base_p = round(float(sub.loc[min_i, "Low"] if is_low else sub.loc[max_i, "High"]), 2)
-    bars = max(1, len(df.loc[base_idx:]) - 1)
-    days_passed = max(0, (last_dt - base_dt).days)
-
-    next_name, next_dt_str, d_left = "360d+", "-", 999
-    is_alert, reasons, score = False, [], 0
-    cycles_map = {}
-
-    for m in ALL_CYCLES:
-        tdt = next_trading_day(base_dt + dt.timedelta(days=m))
-        dt_str = tdt.strftime("%Y-%m-%d")
-        if days_passed > m:
-            idx_pos = min(len(df) - 1, df.index.get_loc(base_idx) + max(1, round(m * 0.7)))
-            c_val = round(float(df["Close"].iloc[idx_pos]), 2)
-            pct = round(((c_val - base_p) / base_p) * 100, 1)
-            cycles_map[f"{m}d"] = f"DONE ({dt_str} | ₹{c_val} | {pct:+}%)"
-        else:
-            cycles_map[f"{m}d"] = dt_str
-            rem = (tdt - last_dt).days
-            tag = "144 MASTER" if m == 144 else ("89 FIBO" if m == 89 else f"{m}d Gann")
-            if rem < d_left:
-                d_left, next_name, next_dt_str = rem, tag, dt_str
-            if 0 <= rem <= 2:
-                is_alert = True
-                if m == 144:
-                    reasons.append("144 GANN-FIBO MASTER")
-                    score += 5
-                elif m == 89:
-                    reasons.append("89 FIBO MAJOR")
-                    score += 3
-                else:
-                    reasons.append(f"{m}d Gann")
-                    score += 3
-
-    is_pts = (abs(abs(cmp - base_p) - bars) <= max(1.0, cmp * 0.004)) or (abs(abs((cmp - base_p) / base_p) * 100 - (bars / 10.0)) <= 0.25)
-    if is_pts:
-        reasons.append("PRICE-TIME SQUARED")
-        score += 4
-    solstice_near = check_solstice(last_dt + dt.timedelta(days=1))
-    if solstice_near:
-        reasons.append("SOLSTICE/EQUINOX")
-        score += 3
-    if (is_low and "BULLISH" in sec_bias) or ((not is_low) and "BEARISH" in sec_bias):
-        reasons.append("SECTOR MATCH")
-        score += 2
-    if rvol >= 1.5:
-        score += 2
-
-    sq9, psq9 = calc_sq9(cmp), calc_sq9(prev_c)
-    act_msg = ""
-    if cmp > psq9["res_45"] and prev_c <= psq9["res_45"]:
-        act_msg = f"BULLISH 45° BREAKOUT (> ₹{psq9['res_45']})"
-    elif cmp < psq9["sup_45"] and prev_c >= psq9["sup_45"]:
-        act_msg = f"BEARISH 45° BREAKDOWN (< ₹{psq9['sup_45']})"
-
+    pos = int(matches[0])
+    row = df.iloc[pos]
+    o = clean_float(row["Open"], 2)
+    c = clean_float(row["Close"], 2)
     return {
-        "name": name, "sector": sector, "tf": tf, "cmp": cmp,
-        "bias": "BULLISH (BOTTOM-TO-TOP)" if is_low else "BEARISH (TOP-TO-BOTTOM)",
-        "is_low": is_low, "base_date": base_dt.strftime("%Y-%m-%d"), "base_price": base_p,
-        "days_passed": days_passed, "level_45": sq9["res_45"] if is_low else sq9["sup_45"],
-        "next_cycle": next_name, "next_date": next_dt_str, "days_left": d_left,
-        "rsi": rsi, "atr": atr, "rvol": rvol, "cycles": cycles_map,
-        "price_time_squared": is_pts, "solstice_near": solstice_near, "sq9_levels": sq9,
-        "is_alert": is_alert, "act_msg": act_msg, "reasons": " + ".join(reasons), "score": score, "df": df
+        "close": c,
+        "open": o,
+        "color": "Green" if c >= o else "Red",
+        "actual_date": idx_dates[pos],
     }
 
-def generate_chart(item, filename):
-    df = item["df"].iloc[-120:].copy()
-    plt.style.use("dark_background")
-    fig, ax = plt.subplots(figsize=(10, 5))
-    ax.plot(df.index, df["Close"], label="Close Price", color="#38bdf8", linewidth=2)
-    b_dt = pd.to_datetime(item["base_date"])
-    if b_dt >= df.index[0]:
-        ax.axvline(b_dt, color="#facc15", linestyle="--", linewidth=1.6, label=f"Base Date: {item['base_date']} (₹{item['base_price']})")
-    sq = item["sq9_levels"]
-    ax.axhline(sq["res_45"], color="#4ade80", linestyle=":", label=f"45° Res: ₹{sq['res_45']}")
+
+def analyze_swing(
+    df: pd.DataFrame,
+    swing: Dict[str, Any],
+    direction: str,
+    ltp: float,
+    today_dt: datetime,
+) -> Dict[str, Any]:
+    base_dt = datetime.strptime(swing["date"], "%Y-%m-%d")
+    base_price = swing["price"]
+    sq9 = calc_gann_sq9(base_price)
+
+    cycles: Dict[str, Dict[str, Any]] = {}
+    next_cycle_name = ""
+    next_cycle_date = ""
+    next_cycle_diff = 999999
+    recent_completed_diff = -999999
+    recent_completed_name = ""
+    has_144_or_seasonal = False
+    active_cycle_trigger = False
+
+    for days, label in CYCLE_DAYS:
+        raw_dt = base_dt + timedelta(days=days)
+        c_dt = shift_to_weekday(raw_dt)
+        c_date_str = c_dt.strftime("%Y-%m-%d")
+        diff = (c_dt.date() - today_dt.date()).days
+        seasonal = is_seasonal_date(c_dt)
+
+        hist = None
+        net_pts = 0.0
+        net_pct = 0.0
+        candle_color = ""
+        close_price = None
+
+        if diff < 0:
+            hist = get_historical_close_on_or_after(df, c_dt)
+            if hist:
+                close_price = hist["close"]
+                candle_color = hist["color"]
+                net_pts = clean_float(close_price - base_price, 2)
+                net_pct = clean_float(((close_price - base_price) / base_price) * 100.0 if base_price > 0 else 0.0, 2)
+            if diff >= -2 and diff > recent_completed_diff:
+                recent_completed_diff = diff
+                recent_completed_name = label
+        else:
+            if diff < next_cycle_diff:
+                next_cycle_diff = diff
+                next_cycle_name = label
+                next_cycle_date = c_date_str
+            if diff <= 3:
+                active_cycle_trigger = True
+                if days == 144 or seasonal:
+                    has_144_or_seasonal = True
+
+        if diff == 0:
+            active_cycle_trigger = True
+            recent_completed_diff = 0
+            recent_completed_name = label
+            if days == 144 or seasonal:
+                has_144_or_seasonal = True
+
+        cycles[label] = {
+            "days": days,
+            "date": c_date_str,
+            "diff": int(diff),
+            "seasonal": seasonal,
+            "is_master": days == 144,
+            "close": close_price,
+            "color": candle_color,
+            "net_pts": net_pts,
+            "net_pct": net_pct,
+        }
+
+    elapsed_bars = max(0, (len(df) - 1) - swing["idx"])
+    pts_move = abs(ltp - base_price)
+    pct_move = (pts_move / base_price * 100.0) if base_price > 0 else 0.0
+    gann_deg_move = abs(math.sqrt(max(ltp, 0.01)) - math.sqrt(max(base_price, 0.01))) * 180.0
+
+    is_squared = False
+    square_reason = ""
+    if elapsed_bars >= 5:
+        if abs(elapsed_bars - pct_move) <= 2.0:
+            is_squared = True
+            square_reason = f"{elapsed_bars} bars ≈ {pct_move:.1f}% move"
+        elif abs(elapsed_bars - pts_move) <= max(2.0, base_price * 0.01):
+            is_squared = True
+            square_reason = f"{elapsed_bars} bars ≈ {pts_move:.1f} pts"
+        elif abs(elapsed_bars - gann_deg_move) <= 5.0:
+            is_squared = True
+            square_reason = f"{elapsed_bars} bars ≈ {gann_deg_move:.1f}° Gann"
+
+    trend_flip = False
+    flip_signal = ""
+    if recent_completed_diff in (-2, -1, 0):
+        if direction == "low" and ltp < sq9["sell_below"]:
+            trend_flip = True
+            flip_signal = "FLIPPED TO BEARISH -> TAKE PUT SIDE"
+        elif direction == "high" and ltp > sq9["buy_above"]:
+            trend_flip = True
+            flip_signal = "FLIPPED TO BULLISH -> TAKE CALL SIDE"
+
+    if trend_flip:
+        bias = "BEARISH" if "BEARISH" in flip_signal else "BULLISH"
+    elif ltp >= sq9["buy_above"]:
+        bias = "BULLISH"
+    elif ltp <= sq9["sell_below"]:
+        bias = "BEARISH"
+    else:
+        bias = "BULLISH" if direction == "low" else "BEARISH"
+
+    return {
+        "base_date": swing["date"],
+        "base_price": base_price,
+        "direction": direction,
+        "elapsed_bars": int(elapsed_bars),
+        "gann_deg_move": clean_float(gann_deg_move, 1),
+        "pts_move": clean_float(pts_move, 2),
+        "pct_move": clean_float(pct_move, 2),
+        "sq9": sq9,
+        "cycles": cycles,
+        "next_cycle": next_cycle_name,
+        "next_date": next_cycle_date,
+        "next_diff": int(next_cycle_diff) if next_cycle_diff != 999999 else 999,
+        "is_squared": is_squared,
+        "square_reason": square_reason,
+        "trend_flip": trend_flip,
+        "flip_signal": flip_signal,
+        "recent_cycle": recent_completed_name,
+        "bias": bias,
+        "active_cycle_trigger": active_cycle_trigger,
+        "has_144_or_seasonal": has_144_or_seasonal,
+    }
+
+
+def fetch_stock_df(symbol: str) -> Tuple[Optional[pd.DataFrame], float, float, str]:
+    candidates = TICKER_FALLBACKS.get(symbol, [f"{symbol}.NS"])
+    for ticker_sym in candidates:
+        try:
+            tk = yf.Ticker(ticker_sym)
+            df = tk.history(period="4y", interval="1d", auto_adjust=False)
+            if df is None or df.empty:
+                continue
+            df = df.dropna(subset=["Close"]).copy()
+            if df.empty:
+                continue
+            if df.index.tz is not None:
+                df.index = df.index.tz_convert(IST).tz_localize(None)
+
+            prev_close = clean_float(df["Close"].iloc[-2], 2) if len(df) >= 2 else clean_float(df["Close"].iloc[-1], 2)
+            ltp = clean_float(df["Close"].iloc[-1], 2)
+
+            try:
+                fi = tk.fast_info
+                fast_ltp = fi.get("last_price") if hasattr(fi, "get") else getattr(fi, "last_price", None)
+                if fast_ltp is not None and not math.isnan(float(fast_ltp)) and float(fast_ltp) > 0:
+                    ltp = clean_float(fast_ltp, 2)
+                    last_idx = df.index[-1]
+                    df.loc[last_idx, "Close"] = ltp
+                    if ltp > float(df.loc[last_idx, "High"]):
+                        df.loc[last_idx, "High"] = ltp
+                    if ltp < float(df.loc[last_idx, "Low"]):
+                        df.loc[last_idx, "Low"] = ltp
+            except Exception:
+                pass
+
+            chg_pct = clean_float(((ltp - prev_close) / prev_close) * 100.0 if prev_close > 0 else 0.0, 2)
+            return df, ltp, chg_pct, ticker_sym
+        except Exception as e:
+            logger.warning(f"Failed fetching {ticker_sym}: {e}")
+    return None, 0.0, 0.0, candidates[0]
+
+
+def fetch_sector_indices() -> Dict[str, Dict[str, Any]]:
+    sector_data: Dict[str, Dict[str, Any]] = {}
+    for s_name, s_info in SECTORS.items():
+        idx_sym = s_info["index"]
+        try:
+            tk = yf.Ticker(idx_sym)
+            df = tk.history(period="1mo", interval="1d", auto_adjust=False)
+            if df is not None and not df.empty:
+                last_c = clean_float(df["Close"].iloc[-1], 2)
+                prev_c = clean_float(df["Close"].iloc[-2], 2) if len(df) >= 2 else last_c
+                sma5 = clean_float(df["Close"].tail(5).mean(), 2)
+                chg_pct = clean_float(((last_c - prev_c) / prev_c) * 100.0 if prev_c > 0 else 0.0, 2)
+                trend = "BULLISH" if last_c >= sma5 else "BEARISH"
+                sector_data[s_name] = {
+                    "index": idx_sym,
+                    "price": last_c,
+                    "chg_pct": chg_pct,
+                    "trend": trend,
+                    "count": len(s_info["stocks"]),
+                }
+            else:
+                sector_data[s_name] = {"index": idx_sym, "price": 0.0, "chg_pct": 0.0, "trend": "NEUTRAL", "count": len(s_info["stocks"])}
+        except Exception as e:
+            logger.warning(f"Sector index error {idx_sym}: {e}")
+            sector_data[s_name] = {"index": idx_sym, "price": 0.0, "chg_pct": 0.0, "trend": "NEUTRAL", "count": len(s_info["stocks"])}
+    return sector_data
+
+
+def resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+    agg_dict = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+    cols = {k: v for k, v in agg_dict.items() if k in df.columns}
+    return df.resample(rule).agg(cols).dropna(subset=["Close"])
+
+
+def send_telegram_alert(payload: Dict[str, Any]) -> None:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        logger.info("Telegram env vars not set; skipping alert.")
+        return
+
+    stocks = payload.get("stocks", [])
+    flips = [s for s in stocks if s["daily"]["low"]["trend_flip"] or s["daily"]["high"]["trend_flip"]]
+    squared = [s for s in stocks if s["daily"]["low"]["is_squared"] or s["daily"]["high"]["is_squared"]]
+    high_stars = [s for s in stocks if s["stars"] >= 4]
+
+    lines = [
+        "<b>⚡ W.D. GANN CYCLE — LIVE UPDATE</b>",
+        f"<i>{payload['updated_at']} IST | Loaded: {len(stocks)}/{payload['expected_count']}</i>",
+        "",
+        f"🔄 <b>Post-Cycle Flips (T+0 to T+2):</b> {len(flips)}",
+    ]
+    for s in flips[:6]:
+        sig = s["daily"]["low"]["flip_signal"] or s["daily"]["high"]["flip_signal"]
+        lines.append(f"• <b>{s['symbol']}</b> (₹{s['ltp']}): {sig}")
+
+    lines.append(f"\n⚡ <b>Price-Time Squared:</b> {len(squared)}")
+    for s in squared[:6]:
+        lines.append(f"• <b>{s['symbol']}</b> (₹{s['ltp']}) | {s['stars']}⭐ | {s['confluence']}")
+
+    lines.append(f"\n🔥 <b>4★ / 5★ Setups:</b> {len(high_stars)}")
+    for s in sorted(high_stars, key=lambda x: x["stars"], reverse=True)[:8]:
+        lines.append(f"• <b>{s['symbol']}</b> ({s['stars']}⭐) | {s['primary_bias']} | Next: {s['daily']['low']['next_date']}")
+
+    message = "\n".join(lines)[:4000]
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    try:
+        r = requests.post(url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"}, timeout=15)
+        if r.status_code == 200:
+            logger.info("Telegram alert sent successfully.")
+        else:
+            logger.warning(f"Telegram API returned {r.status_code}: {r.text}")
+    except Exception as e:
+        logger.warning(f"Failed sending Telegram alert: {e}")
+
+
+def main() -> None:
+    start_time = time.time()
+    today_dt = datetime.now(IST)
+    logger.info("Starting W.D. GANN CYCLE Engine (100 F&O Elite)...")
+
+    sector_data = fetch_sector_indices()
+    all_stocks_output: List[Dict[str, Any]] = []
+    skipped_tickers: List[str] = []
+
+    total_expected = sum(len(v["stocks"]) for v in SECTORS.values())
+    processed = 0
+
+    for sector_name, s_info in SECTORS.items():
+        sector_trend = sector_data.get(sector_name, {}).get("trend", "NEUTRAL")
+        for sym in s_info["stocks"]:
+            processed += 1
+            logger.info(f"[{processed}/{total_expected}] Processing {sym} ({sector_name})...")
+            df_daily, ltp, chg_pct, used_sym = fetch_stock_df(sym)
+            if df_daily is None or ltp <= 0:
+                skipped_tickers.append(sym)
+                logger.warning(f"Skipped {sym} due to missing/empty data.")
+                continue
+
+            tech = compute_technicals(df_daily)
+            df_weekly = resample_ohlcv(df_daily, "W-FRI")
+            df_monthly = resample_ohlcv(df_daily, "ME")
+
+            d_low_sw, d_high_sw = find_major_swings(df_daily, lookback_bars=180)
+            w_low_sw, w_high_sw = find_major_swings(df_weekly, lookback_bars=104)
+            m_low_sw, m_high_sw = find_major_swings(df_monthly, lookback_bars=36)
+
+            daily_low = analyze_swing(df_daily, d_low_sw, "low", ltp, today_dt)
+            daily_high = analyze_swing(df_daily, d_high_sw, "high", ltp, today_dt)
+            weekly_low = analyze_swing(df_weekly, w_low_sw, "low", ltp, today_dt)
+            weekly_high = analyze_swing(df_weekly, w_high_sw, "high", ltp, today_dt)
+            monthly_low = analyze_swing(df_monthly, m_low_sw, "low", ltp, today_dt)
+            monthly_high = analyze_swing(df_monthly, m_high_sw, "high", ltp, today_dt)
+
+            d_active = daily_low["active_cycle_trigger"] or daily_high["active_cycle_trigger"] or daily_low["is_squared"] or daily_high["is_squared"]
+            w_active = weekly_low["active_cycle_trigger"] or weekly_high["active_cycle_trigger"] or weekly_low["is_squared"] or weekly_high["is_squared"]
+            m_active = monthly_low["active_cycle_trigger"] or monthly_high["active_cycle_trigger"] or monthly_low["is_squared"] or monthly_high["is_squared"]
+
+            tf_hits = []
+            if d_active:
+                tf_hits.append("D")
+            if w_active:
+                tf_hits.append("W")
+            if m_active:
+                tf_hits.append("M")
+            confluence = "+".join(tf_hits) if tf_hits else "NONE"
+            confluence_count = len(tf_hits)
+
+            if daily_low["trend_flip"]:
+                primary_bias = "BEARISH"
+            elif daily_high["trend_flip"]:
+                primary_bias = "BULLISH"
+            elif daily_low["next_diff"] <= daily_high["next_diff"]:
+                primary_bias = daily_low["bias"]
+            else:
+                primary_bias = daily_high["bias"]
+
+            stars = 0
+            if d_active or daily_low["trend_flip"] or daily_high["trend_flip"]:
+                stars += 1
+            if daily_low["has_144_or_seasonal"] or daily_high["has_144_or_seasonal"]:
+                stars += 1
+            if tech["rvol"] >= 1.5:
+                stars += 1
+            if sector_trend == primary_bias:
+                stars += 1
+            if confluence_count >= 2:
+                stars += 1
+            stars = max(1, min(5, stars)) if (d_active or w_active or m_active) else max(1, min(3, stars))
+
+            candles_60 = [
+                {
+                    "d": pd.Timestamp(idx_dt).strftime("%Y-%m-%d"),
+                    "o": clean_float(row["Open"], 2),
+                    "h": clean_float(row["High"], 2),
+                    "l": clean_float(row["Low"], 2),
+                    "c": clean_float(row["Close"], 2),
+                    "v": int(clean_float(row.get("Volume", 0), 0)),
+                }
+                for idx_dt, row in df_daily.tail(60).iterrows()
+            ]
+
+            all_stocks_output.append({
+                "symbol": sym,
+                "yf_symbol": used_sym,
+                "sector": sector_name,
+                "sector_trend": sector_trend,
+                "ltp": ltp,
+                "chg_pct": chg_pct,
+                "rsi": tech["rsi"],
+                "atr": tech["atr"],
+                "rvol": tech["rvol"],
+                "stars": int(stars),
+                "confluence": confluence,
+                "confluence_count": int(confluence_count),
+                "primary_bias": primary_bias,
+                "daily": {"low": daily_low, "high": daily_high},
+                "weekly": {"low": weekly_low, "high": weekly_high},
+                "monthly": {"low": monthly_low, "high": monthly_high},
+                "candles": candles_60,
+            })
+
+    payload = {
+        "title": "W.D. GANN CYCLE",
+        "updated_at": today_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "loaded_count": len(all_stocks_output),
+        "expected_count": total_expected,
+        "skipped": skipped_tickers,
+        "sectors": sector_data,
+        "stocks": all_stocks_output,
+    }
+
+    with open("gann_data.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, allow_nan=False, indent=None)
+
+    elapsed = round(time.time() - start_time, 1)
+    logger.info(f"Done! Wrote gann_data.json ({len(all_stocks_output)}/{total_expected} stocks) in {elapsed}s.")
+    if skipped_tickers:
+        logger.warning(f"Skipped tickers: {skipped_tickers}")
+
+    send_telegram_alert(payload)
+
+
+if __name__ == "__main__":
+    main()
